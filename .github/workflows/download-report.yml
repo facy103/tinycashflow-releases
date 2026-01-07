@@ -1,0 +1,49 @@
+name: Weekly Download Report
+
+on:
+  schedule:
+    - cron: '0 8 * * 1'  # Every Monday at 8:00 AM UTC
+  workflow_dispatch:      # Allow manual trigger for testing
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch download counts
+        id: counts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Fetch release data
+          RESPONSE=$(gh api repos/${{ github.repository }}/releases)
+
+          # Parse counts (handle null/empty gracefully)
+          MAC=$(echo "$RESPONSE" | jq -r '[.[0].assets[] | select(.name | contains("dmg")) | .download_count] | add // 0')
+          WIN=$(echo "$RESPONSE" | jq -r '[.[0].assets[] | select(.name | contains("zip")) | .download_count] | add // 0')
+          APK=$(echo "$RESPONSE" | jq -r '[.[0].assets[] | select(.name | contains("apk")) | .download_count] | add // 0')
+          TOTAL=$((MAC + WIN + APK))
+
+          echo "mac=$MAC" >> $GITHUB_OUTPUT
+          echo "win=$WIN" >> $GITHUB_OUTPUT
+          echo "apk=$APK" >> $GITHUB_OUTPUT
+          echo "total=$TOTAL" >> $GITHUB_OUTPUT
+
+          echo "### Download Counts" >> $GITHUB_STEP_SUMMARY
+          echo "- Mac: $MAC" >> $GITHUB_STEP_SUMMARY
+          echo "- Windows: $WIN" >> $GITHUB_STEP_SUMMARY
+          echo "- Android: $APK" >> $GITHUB_STEP_SUMMARY
+          echo "- **Total: $TOTAL**" >> $GITHUB_STEP_SUMMARY
+
+      - name: Send email via Resend
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: |
+          curl -X POST 'https://api.resend.com/emails' \
+            -H "Authorization: Bearer $RESEND_API_KEY" \
+            -H 'Content-Type: application/json' \
+            -d '{
+              "from": "TinyCashFlow <reports@tinycashflow.com>",
+              "to": ["orishlez@gmail.com"],
+              "subject": "TinyCashFlow Weekly Downloads - ${{ steps.counts.outputs.total }} total",
+              "html": "<h2>Download Report</h2><ul><li><strong>Mac (DMG):</strong> ${{ steps.counts.outputs.mac }}</li><li><strong>Windows (ZIP):</strong> ${{ steps.counts.outputs.win }}</li><li><strong>Android (APK):</strong> ${{ steps.counts.outputs.apk }}</li></ul><p><strong>Total: ${{ steps.counts.outputs.total }}</strong></p><p style=\"color: #666; font-size: 12px;\">Sent automatically every Monday at 8:00 AM UTC</p>"
+            }'
